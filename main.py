@@ -60,8 +60,7 @@ def main():
 
     finally:
         if browser and playwright:
-         input("Press Enter to close browser...")
-        close_browser(playwright, browser)
+         close_browser(playwright, browser)
 
     logger.info("Scraper finished")
 

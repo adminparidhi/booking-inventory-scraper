@@ -1,7 +1,7 @@
 hotel_name: "Sitara Premium Gangotri Palace"
 location: "Tapovan, Rishikesh, India"
 property_url: "https://www.booking.com/hotel/in/gangotri-rishikesh.en-gb.html"
-checkin_start: "2026-12-07"
+checkin_start: "2026-12-08"
 days_to_scrape: 30
 nights: 1
 adults: 2

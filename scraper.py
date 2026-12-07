@@ -1,5 +1,8 @@
+
 import re
 from urllib.parse import urlencode
+
+
 def build_search_url(config, checkin, checkout):
     params = {
         "checkin": checkin,
@@ -29,39 +32,15 @@ def scrape_one_date(page, config, checkin, checkout, logger):
     url = build_search_url(config, checkin, checkout)
 
     logger.info("Opening page for %s", checkin)
+
     page.goto(url, wait_until="domcontentloaded", timeout=60000)
     logger.info("Opened URL: %s", page.url)
+
     page.wait_for_timeout(4000)
 
     page_text = page.locator("body").inner_text().lower()
 
-    # Check CAPTCHA
-    if "captcha" in page_text or "verify you are human" in page_text:
-        raise RuntimeError("Bot protection or CAPTCHA detected")
-
-    # Check sold-out message
-    sold_out_messages = [
-        "no rooms available",
-        "sold out",
-        "no availability"
-    ]
-
-    if any(message in page_text for message in sold_out_messages):
-        logger.info("Sold out detected for %s", checkin)
-        return [{
-            "checkin_date": checkin,
-            "checkout_date": checkout,
-            "room_category": "",
-            "rooms_available": 0,
-            "availability_source": "sold_out_message",
-            "min_price_inr": "",
-            "status": "sold_out",
-            "room_type_id": "",
-            "scarcity_message": "No availability message shown",
-            "is_capped": "",
-            "rate_plan_count": 0,
-            "error_detail": ""
-        }]
+    # Check CAPTCHA or bot protection
     if "captcha" in page_text or "verify you are human" in page_text:
         raise RuntimeError("Bot protection or CAPTCHA detected")
 
@@ -69,8 +48,22 @@ def scrape_one_date(page, config, checkin, checkout, logger):
     current_room = None
     current_room_id = ""
 
-    rows = page.locator("tr.js-rt-block-row")
+    # Wait for room category links to load
+    room_links = page.locator("a.hprt-roomtype-link")
 
+    try:
+        room_links.first.wait_for(state="visible", timeout=15000)
+    except Exception:
+        logger.warning(
+            "Room category links did not appear for %s", checkin
+        )
+
+    # Find table rows containing room category links
+    rows = page.locator("tr").filter(
+        has=page.locator("a.hprt-roomtype-link")
+    )
+
+    logger.info("Room links found: %s", room_links.count())
     logger.info("Room rows found: %s", rows.count())
 
     for i in range(rows.count()):
@@ -87,8 +80,9 @@ def scrape_one_date(page, config, checkin, checkout, logger):
         if not current_room:
             continue
 
-        # Check scarcity message first
+        # Check scarcity message
         scarcity = row.locator(".only_x_left")
+
         scarcity_message = ""
         rooms_available = None
         availability_source = ""
@@ -98,7 +92,7 @@ def scrape_one_date(page, config, checkin, checkout, logger):
             rooms_available = get_number(scarcity_message)
             availability_source = "scarcity_message"
 
-        # If scarcity message is absent, check dropdown options
+        # Check room selector if scarcity message is absent
         else:
             dropdown = row.locator("select.hprt-nos-select")
 
@@ -123,11 +117,18 @@ def scrape_one_date(page, config, checkin, checkout, logger):
         if price_element.count() > 0:
             price_text = price_element.first.inner_text()
         else:
-            price_text = row.get_attribute("data-hotel-rounded-price") or ""
+            price_text = (
+                row.get_attribute("data-hotel-rounded-price") or ""
+            )
 
         price = get_price(price_text)
 
         if price is None:
+            logger.warning(
+                "Price not found for room %s on %s",
+                current_room,
+                checkin
+            )
             continue
 
         results.append({
@@ -142,7 +143,7 @@ def scrape_one_date(page, config, checkin, checkout, logger):
             "status": "ok",
             "room_type_id": current_room_id,
             "scarcity_message": scarcity_message,
-            "is_capped": "",
+            "is_capped": availability_source == "room_selector",
             "rate_plan_count": 1,
             "error_detail": ""
         })
@@ -155,7 +156,6 @@ def scrape_one_date(page, config, checkin, checkout, logger):
 
         if name not in grouped:
             grouped[name] = item.copy()
-
         else:
             grouped[name]["min_price_inr"] = min(
                 grouped[name]["min_price_inr"],
@@ -201,9 +201,10 @@ def scrape_rooms(page, config, dates, logger):
                     "Attempt %s failed for %s", attempt, checkin
                 )
 
-                if "CAPTCHA" in str(error).upper() or \
-                   "BOT PROTECTION" in str(error).upper():
-
+                if (
+                    "CAPTCHA" in str(error).upper()
+                    or "BOT PROTECTION" in str(error).upper()
+                ):
                     all_results.append({
                         "checkin_date": checkin,
                         "checkout_date": checkout,
@@ -224,7 +225,9 @@ def scrape_rooms(page, config, dates, logger):
                         config["page_load_delay"] * 1000
                     )
 
-        page.wait_for_timeout(config["page_load_delay"] * 1000)
+        # Wait before opening the next date
+        page.wait_for_timeout(
+            config["page_load_delay"] * 1000
+        )
 
     return all_results
-
